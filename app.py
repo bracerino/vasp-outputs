@@ -5,6 +5,7 @@ import numpy as np
 import re
 
 from incar_parameters import get_parameter_explanation
+import vasprun_tabs
 
 st.set_page_config(
     page_title="VASP Analysis",
@@ -30,44 +31,65 @@ st.sidebar.title("VASP Output File Analysis")
 
 css = '''
 <style>
-.stTabs [data-baseweb="tab-list"] button [data-testid="stMarkdownContainer"] p {
-    font-size: 1.15rem !important;
-    color: #1e3a8a !important;
-    font-weight: 600 !important;
-    margin: 0 !important;
+/* Tab bar: a light tray holding pill-shaped tabs that wrap onto more rows instead of scrolling */
+.stTabs [role="tablist"] {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    padding: 8px !important;
+    margin-bottom: 14px !important;
+    border: 1px solid rgba(100, 116, 160, 0.22) !important;
+    border-radius: 16px !important;
+    background: rgba(100, 116, 160, 0.10) !important;
+    height: auto !important;
+    overflow: visible !important;
 }
 
-.stTabs [data-baseweb="tab-list"] {
-    gap: 20px !important;
-}
-
-.stTabs [data-baseweb="tab-list"] button {
-    background-color: #f0f4ff !important;
-    border-radius: 12px !important;
+.stTabs [data-testid="stTab"] {
+    height: auto !important;
     padding: 8px 16px !important;
-    transition: all 0.3s ease !important;
-    border: none !important;
-    color: #1e3a8a !important;
+    border: 1px solid transparent !important;
+    border-radius: 10px !important;
+    cursor: pointer !important;
+    transition: background 0.18s ease, box-shadow 0.18s ease !important;
 }
 
-.stTabs [data-baseweb="tab-list"] button:hover {
-    background-color: #dbe5ff !important;
-    cursor: pointer;
+.stTabs [data-testid="stTab"] p {
+    margin: 0 !important;
+    font-size: 1.02rem !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
 }
 
-.stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {
-    background-color: #e0e7ff !important;
-    color: #1e3a8a !important;
-    font-weight: 700 !important;
-    box-shadow: 0 2px 6px rgba(30, 58, 138, 0.3) !important;
+.stTabs [data-testid="stTab"]:hover {
+    background: rgba(37, 99, 235, 0.14) !important;
 }
 
-.stTabs [data-baseweb="tab-list"] button:focus {
-    outline: none !important;
+.stTabs [data-testid="stTab"][aria-selected="true"] {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%) !important;
+    box-shadow: 0 3px 10px rgba(30, 58, 138, 0.35) !important;
+}
+
+.stTabs [data-testid="stTab"][aria-selected="true"] p {
+    color: #ffffff !important;
+}
+
+.stTabs [data-testid="stTab"]:focus-visible {
+    outline: 3px solid rgba(37, 99, 235, 0.55) !important;
+    outline-offset: 2px !important;
+}
+
+.stTabs [role="tablist"]::before,
+.stTabs [role="tablist"]::after {
+    display: none !important;
+}
+
+/* The filled pill already marks the active tab, and nothing scrolls once the tabs wrap */
+.stTabs [data-testid="stTab"] > :not([data-testid="stMarkdownContainer"]):empty,
+.stTabs [data-testid^="stTabsScroll"] {
+    display: none !important;
 }
 </style>
-
-
 '''
 
 st.markdown(css, unsafe_allow_html=True)
@@ -82,6 +104,7 @@ def repair_incomplete_vasprun(content):
     repaired += "\n</modeling>\n"
     return repaired
 
+@st.cache_data(max_entries=4, ttl=3600, show_spinner=False)
 def parse_vasprun_dos(vasprun_content):
     try:
         from pymatgen.io.vasp.outputs import Vasprun
@@ -122,6 +145,7 @@ def parse_vasprun_dos(vasprun_content):
         raise ValueError(f"Error parsing vasprun.xml: {str(e)}")
 
 
+@st.cache_data(max_entries=4, ttl=3600, show_spinner=False)
 def parse_vasprun_bands(vasprun_content, kpoints_content=None):
     try:
         from pymatgen.io.vasp.outputs import Vasprun
@@ -179,6 +203,7 @@ def parse_vasprun_bands(vasprun_content, kpoints_content=None):
         raise ValueError(f"Error parsing band structure from vasprun.xml: {str(e)}")
 
 
+@st.cache_data(max_entries=4, ttl=3600, show_spinner=False)
 def parse_vasprun_ionic_steps(vasprun_content):
     try:
         from pymatgen.io.vasp.outputs import Vasprun
@@ -581,15 +606,31 @@ if uploaded_files:
         st.success("**Files successfully loaded:**\n\n" + " • ".join(detected_files))
 
 
+    vasprun_data = None
+    vasprun_extra_tabs = []
+    vasprun_unusable = False
+    if vasprun_found:
+        try:
+            vasprun_data = vasprun_tabs.load_vasprun(vasprun_content)
+            vasprun_extra_tabs = vasprun_tabs.available_tabs(vasprun_data)
+        except Exception as e:
+            # Nothing usable in the file: explain it once instead of in every vasprun tab
+            vasprun_tabs.show_problem(vasprun_content, 'any', e)
+            vasprun_found = False
+            vasprun_unusable = True
+
     tabs_list = []
     if oszicar_found:
         tabs_list.append("📊 OSZICAR Analysis")
     if doscar_found:
         tabs_list.append("📈 DOSCAR Analysis")
     if vasprun_found:
+        if vasprun_data is not None:
+            tabs_list.append("📋 VASPRUN Overview")
         tabs_list.append("🔬 VASPRUN DOS")
         tabs_list.append("🎵 VASPRUN Bands")
         tabs_list.append("⚛️ VASPRUN Ionic Steps")
+        tabs_list.extend(title for title, _ in vasprun_extra_tabs)
     if eigenval_found:
         tabs_list.append("🌊 Band Structure")
     if poscar_found or contcar_found:
@@ -597,7 +638,9 @@ if uploaded_files:
     if incar_found:
         tabs_list.append("⚙️ INCAR Parameters")
 
-    if not tabs_list:
+    if not tabs_list and vasprun_unusable:
+        pass
+    elif not tabs_list:
         st.error("No valid VASP files detected. Please upload OSZICAR, DOSCAR, EIGENVAL, and/or INCAR files.")
     else:
         tabs = st.tabs(tabs_list)
@@ -1276,6 +1319,10 @@ if uploaded_files:
 
             tab_idx += 1
 
+        if vasprun_data is not None:
+            with tabs[tab_idx]:
+                vasprun_tabs.render_tab(vasprun_tabs.render_overview, vasprun_data)
+            tab_idx += 1
         if vasprun_found:
             with tabs[tab_idx]:
                 st.header("DOS from vasprun.xml (Pymatgen)")
@@ -1457,8 +1504,7 @@ if uploaded_files:
                     )
 
                 except Exception as e:
-                    st.error(f"Error processing vasprun.xml: {str(e)}")
-                    st.error("Probably there is some error with the input file, maybe the VASP calculation did not finished correctly?")
+                    vasprun_tabs.show_problem(vasprun_content, 'dos', e)
 
             tab_idx += 1
         if vasprun_found:
@@ -1467,6 +1513,11 @@ if uploaded_files:
 
                 try:
                     from pymatgen.electronic_structure.core import Spin
+
+                    _unfinished = not vasprun_tabs.is_finished(vasprun_content)
+                    if '<eigenvalues>' not in vasprun_content or (
+                            _unfinished and '<eigenvalues>' not in vasprun_content[:vasprun_content.rfind('</calculation>')]):
+                        raise ValueError("no eigenvalues in vasprun.xml")
 
                     if kpoints_found:
                         st.success("Using KPOINTS file for band structure path")
@@ -1478,7 +1529,7 @@ if uploaded_files:
                     num_kpoints = len(band_structure.kpoints)
 
                     if num_kpoints <= 1:
-                        st.error("**Cannot plot band structure: Only 1 k-point found (Gamma-point only calculation)**")
+                        st.warning("**Cannot plot band structure: Only 1 k-point found (Gamma-point only calculation)**")
                         st.info("""
                                 Band structure visualization requires multiple k-points along a path. 
 
@@ -1681,8 +1732,7 @@ if uploaded_files:
                             st.info("Cannot determine band gap - all bands may be partially occupied (metallic)")
 
                 except Exception as e:
-                    st.error(f"Error processing band structure: {str(e)}")
-                    st.error("Make sure your vasprun.xml contains band structure data")
+                    vasprun_tabs.show_problem(vasprun_content, 'bands', e)
 
             tab_idx += 1
         if vasprun_found:
@@ -1693,13 +1743,17 @@ if uploaded_files:
                     ionic_data, final_structure, initial_structure, _partial = parse_vasprun_ionic_steps(
                         vasprun_content)
                     if _partial:
-                        st.warning(
-                            "⚠️ Incomplete vasprun.xml — showing data recovered up to the last completed ionic step.")
+                        st.warning(vasprun_tabs.partial_notice(vasprun_content))
 
                     num_steps = len(ionic_data['energies'])
+                    if num_steps == 0:
+                        raise IndexError("no ionic steps in vasprun.xml")
 
                     if num_steps <= 1:
-                        st.warning("This appears to be a single-point calculation (no ionic relaxation).")
+                        if _partial:
+                            st.info("Only one ionic step is completed so far, so there is no evolution to plot yet.")
+                        else:
+                            st.info("This appears to be a single-point calculation (no ionic relaxation).")
                         st.info(f"**Total Energy:** {ionic_data['energies'][0]:.6f} eV")
                     else:
                         col1, col2, col3 = st.columns(3)
@@ -2039,11 +2093,12 @@ if uploaded_files:
                         )
 
                 except Exception as e:
-                    st.error(f"Error processing ionic steps: {str(e)}")
-                    import traceback
+                    vasprun_tabs.show_problem(vasprun_content, 'ionic', e)
 
-                    st.error(traceback.format_exc())
-
+            tab_idx += 1
+        for _, vasprun_renderer in vasprun_extra_tabs:
+            with tabs[tab_idx]:
+                vasprun_tabs.render_tab(vasprun_renderer, vasprun_data)
             tab_idx += 1
         if eigenval_found:
             with tabs[tab_idx]:
@@ -2595,7 +2650,7 @@ if uploaded_files:
                             view.zoomTo()
                             view.zoom(1.1)
                             html_viz = view._make_html()
-                            st.components.v1.html(html_viz, height=420)
+                            st.iframe(html_viz, height=420)
 
                         with col_viz2:
                             st.markdown("**CONTCAR (Final)**")
@@ -2626,7 +2681,7 @@ if uploaded_files:
                             view.zoomTo()
                             view.zoom(1.1)
                             html_viz = view._make_html()
-                            st.components.v1.html(html_viz, height=420)
+                            st.iframe(html_viz, height=420)
 
                         if show_labels:
                             st.subheader("Atomic Positions")
@@ -2711,7 +2766,7 @@ if uploaded_files:
                         view.zoomTo()
                         view.zoom(1.1)
                         html_viz = view._make_html()
-                        st.components.v1.html(html_viz, height=520)
+                        st.iframe(html_viz, height=520)
 
                         if show_labels:
                             st.subheader("Atomic Positions")
@@ -2912,6 +2967,30 @@ else:
             - Maximum force per step
             - Lattice parameters (a, b, c, α, β, γ)
             - Cell volume changes
+
+            **📋 VASPRUN Overview**
+            - Energies, convergence, main settings, pseudopotentials, final cell
+
+            **🧾 Input Parameters**
+            - INCAR tags and all parameters VASP used, with search and INCAR download
+
+            **🔁 SCF Convergence**
+            - Electronic convergence of each ionic step, energy contributions, wall time
+
+            **🧲 Forces & Stress**
+            - Force on every atom, stress tensor, pressure
+
+            **🌈 Projected DOS**
+            - DOS by element, orbital or atom, band centres (needs LORBIT)
+
+            **🪜 Band Edges**
+            - Direct/indirect gap, occupations, k-points, magnetic moment
+
+            **💎 Final Structure**
+            - Space group, displacements, distances, CIF/POSCAR/XYZ download
+
+            **🌡️ Molecular Dynamics**, **💡 Dielectric & Optics**, **🎻 Vibrations**
+            - Shown only when vasprun.xml contains such data
 
             **🌊 Band Structure (EIGENVAL)**
             - Band structure from EIGENVAL
